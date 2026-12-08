@@ -1,0 +1,362 @@
+"""
+LoRA Fine-Tune a Tiny Chat Model with Unsloth — assembled scaffold.
+This updates live as you solve each step.
+"""
+
+import numpy as np
+
+# ── Step 001  load_base_model_and_tokenizer ──
+import unsloth
+from unsloth import FastLanguageModel
+def load_base_model_and_tokenizer(model_name='unsloth/Qwen2.5-0.5B-Instruct-bnb-4bit', max_seq_length=256):
+    """Load a 4-bit quantized causal LM and its tokenizer via Unsloth.
+
+    Returns:
+        (model, tokenizer)
+    """
+    # TODO: call FastLanguageModel.from_pretrained with 4-bit loading and return (model, tokenizer)
+    model, tokenizer = unsloth.FastLanguageModel.from_pretrained(model_name = model_name,
+    max_seq_length = max_seq_length, load_in_4bit = True)
+    return model, tokenizer
+    pass
+
+# ── Step 002  count_total_parameters ──
+def count_total_parameters(model):
+    """Return the total number of parameters in `model` as a Python int."""
+    # TODO: sum p.numel() over every parameter tensor in the module
+    return int(sum(p.numel() for p in model.parameters()))
+    pass
+
+# ── Step 003  is_model_4bit_quantized ──
+def is_model_4bit_quantized(model):
+    """Return True if any submodule of `model` is a bitsandbytes 4-bit linear layer."""
+    # TODO: walk the model's submodules and check for a bitsandbytes Linear4bit instance
+    for module in model.modules():
+        if (
+            module.__class__.__module__ == "bitsandbytes.nn.modules" 
+            and module.__class__.__name__ == "Linear4bit"
+        ):
+            return True
+
+    return False
+    pass
+
+# ── Step 004  ensure_pad_token ──
+def ensure_pad_token(tokenizer):
+    """Guarantee tokenizer.pad_token is not None; fall back to eos_token."""
+    # TODO: if the tokenizer is missing a pad token, reuse its eos token
+    if tokenizer.pad_token is None:
+        tokenizer.pad_token = tokenizer.eos_token
+    
+    return tokenizer
+    pass
+
+# ── Step 005  get_lora_target_modules ──
+def get_lora_target_modules():
+    """Return the attention projection module name suffixes for LoRA."""
+    # TODO: return the list of attention projection module names LoRA should adapt
+    return ["q_proj", "k_proj", "v_proj", "o_proj"]
+
+    pass
+
+# ── Step 006  attach_lora_adapters ──
+def attach_lora_adapters(model, r=8, lora_alpha=16, target_modules=None):
+    """Wrap the base model with LoRA adapters and return the PEFT model."""
+    # TODO: wrap `model` with LoRA via FastLanguageModel.get_peft_model using r, lora_alpha, target_modules
+    
+    if target_modules is None:
+        target_modules = get_lora_target_modules()
+
+
+    base_model = FastLanguageModel.get_peft_model(model,
+    r = r,lora_alpha = lora_alpha,lora_dropout=0,bias="none",target_modules=target_modules)
+
+    return base_model
+    pass
+
+# ── Step 007  count_trainable_parameters ──
+def count_trainable_parameters(model):
+    """Return the number of trainable parameters in `model`."""
+    # TODO: sum p.numel() over model.parameters() where requires_grad is True
+    result = 0
+    for p in model.parameters():
+        if p.requires_grad:
+            result +=  int((p.numel()))
+    return result
+    pass
+
+# ── Step 008  trainable_fraction ──
+def trainable_fraction(trainable_count, total_count):
+    # TODO: return the fraction of parameters that are trainable.
+    return trainable_count/total_count
+    pass
+
+# ── Step 009  build_instruction_examples ──
+def build_instruction_examples():
+    """Return a small list of {'instruction', 'response'} dicts for SFT."""
+    # TODO: return a tiny hand-written list of instruction/response example dicts.
+    examples = [
+        {
+            "instruction": "Explain the difference between supervised and unsupervised learning.",
+            "response": "Supervised learning uses labeled data to train models, while unsupervised learning finds patterns in unlabeled data."
+        },
+        {
+            "instruction": "Translate 'Good morning' into French.",
+            "response": "Bonjour"
+        },
+        {
+            "instruction": "Write a Python function that returns the square of a number.",
+            "response": "def square(x):\n    return x * x"
+        },
+        {
+            "instruction": "Summarize the story of the tortoise and the hare.",
+            "response": "The hare races the tortoise, becomes overconfident and naps, while the tortoise steadily continues and wins the race."
+        }
+    ]
+    return examples
+    pass
+
+# ── Step 010  format_instruction_example ──
+def format_instruction_example(example):
+    """Return a single training string with role markers for instruction and response."""
+    # TODO: combine example['instruction'] and example['response'] into one string
+    # return [example['instruction'], example['response']]
+    result = f"### Instruction:\n{example['instruction']}\n\n### Response:\n{example['response']}"
+    return result
+    pass
+
+# ── Step 011  format_all_examples ──
+def format_all_examples(examples):
+    """Format each instruction/response dict into a training string."""
+    # TODO: apply format_instruction_example to every example and return the list
+    results = []
+    for example in examples:
+        result = format_instruction_example(example)
+        results.append(result)
+    return results
+    pass
+
+# ── Step 012  build_text_dataset ──
+def build_text_dataset(texts):
+    """Wrap a list of training strings in a HF Dataset with a 'text' column."""
+    # TODO: return a datasets.Dataset with one 'text' column holding the given strings
+    dic = {"text": texts}
+    dataset = Dataset.from_dict(dic)
+    return dataset
+    pass
+
+# ── Step 013  tokenize_text ──
+def tokenize_text(tokenizer, text):
+    """Tokenize a single string and return a list[int] of input ids."""
+    # TODO: call the tokenizer on text and return its input_ids as a plain list
+    result = tokenizer(text)
+    output = result["input_ids"]
+    return output
+    pass
+
+# ── Step 014  count_tokens ──
+def count_tokens(input_ids):
+    """Return the number of tokens in a tokenized example."""
+    # TODO: return the length of the input_ids sequence
+    return len(input_ids)
+    pass
+
+# ── Step 015  build_training_arguments ──
+def build_training_arguments(output_dir='./sft_out', max_steps=5, learning_rate=2e-4):
+    """Return featherweight TrainingArguments for the SFT run."""
+    # TODO: build TrainingArguments with batch size 1, given max_steps, given lr, bf16 or fp16.
+    # TrainingArguments.transformers = 
+    #                 per_device_train_batch_size = 1,
+    #                 gradient_accumulation_steps = 1,
+    #                 max_steps = 5,
+    #                 learning_rate = 2e-4,
+    #                 output_dir = './sft_out'
+
+    # if torch.cuda.is_bf16_supported():
+    #     return True
+    # else:
+    #     bf16 = True
+    # optim = 'adamw_8bit'
+    # logging_steps = 1
+
+    # return TrainingArguments.transformers
+    if torch.cuda.is_bf16_supported():
+        precision_args = {"bf16": True}
+    else:
+        precision_args = {"fp16": True}
+
+    return TrainingArguments(
+        per_device_train_batch_size=1,
+        gradient_accumulation_steps=1,
+        max_steps=max_steps,
+        learning_rate=learning_rate,
+        output_dir=output_dir,
+        optim="adamw_8bit",
+        logging_steps=1,
+        save_strategy="no",
+        **precision_args
+    )
+    pass
+
+# ── Step 016  build_sft_trainer ──
+from datasets import Dataset
+from trl import SFTTrainer
+from transformers import TrainingArguments
+def build_sft_trainer(model, tokenizer, dataset, training_args, max_seq_length=256):
+    """Construct a trl SFTTrainer over dataset['text'] ready to .train()."""
+    # TODO: wire model, tokenizer, dataset, and training_args into an SFTTrainer
+    return SFTTrainer(
+        model = model,
+        tokenizer = tokenizer,
+        train_dataset = dataset,
+        args = training_args,
+        dataset_text_field = "text",
+        max_seq_length = max_seq_length,
+    )
+    pass
+
+# ── Step 017  run_sft_training ──
+def run_sft_training(trainer):
+    """Run a few SFT steps and return the final training loss as a float."""
+
+    train_output = trainer.train()
+
+    return float(train_output.training_loss)
+
+# ── Step 018  switch_to_inference_mode ──
+def switch_to_inference_mode(model):
+    """Switch the LoRA-tuned model into Unsloth's fast inference mode and return it."""
+    # TODO: call the Unsloth helper that prepares the model for fast generation
+    FastLanguageModel.for_inference(model)
+    return model
+    pass
+
+# ── Step 019  build_chat_prompt ──
+def build_chat_prompt(tokenizer, instruction):
+    """Return a chat-template prompt string ready for assistant generation."""
+    # TODO: wrap the instruction as a user turn and produce the assistant-generation prompt string
+    messages = [{
+        "role": "user",
+        "content": instruction
+    }]
+
+    return tokenizer.apply_chat_template(
+        messages,
+        tokenize=False,
+        add_generation_prompt=True
+    )
+    pass
+
+# ── Step 020  generate_reply ──
+def generate_reply(model, tokenizer, prompt, max_new_tokens=32):
+    """Greedy-generate a reply for `prompt` and return the decoded text."""
+    # TODO: tokenize prompt, run model.generate with do_sample=False, decode new tokens only
+    inputs = tokenizer(prompt, return_tensors="pt")
+    input_ids = inputs["input_ids"].to(model.device)
+    # input_ids = input_ids.to(model.device)
+    output_ids = model.generate(input_ids,
+            max_new_tokens=max_new_tokens,
+            do_sample=False)
+    input_length = input_ids.shape[1]
+    new_ids = output_ids[:, input_length:]
+    return tokenizer.decode(new_ids[0],skip_special_tokens=True)
+    pass
+
+# ── Scaffold (runner) ──
+"""Scaffold: LoRA fine-tune a tiny 4-bit Qwen2.5 chat model with Unsloth."""
+import torch
+
+from solution import (
+    load_base_model_and_tokenizer,
+    count_total_parameters,
+    is_model_4bit_quantized,
+    ensure_pad_token,
+    get_lora_target_modules,
+    attach_lora_adapters,
+    count_trainable_parameters,
+    trainable_fraction,
+    build_instruction_examples,
+    format_instruction_example,
+    format_all_examples,
+    build_text_dataset,
+    tokenize_text,
+    count_tokens,
+    build_training_arguments,
+    build_sft_trainer,
+    run_sft_training,
+    switch_to_inference_mode,
+    build_chat_prompt,
+    generate_reply,
+)
+
+
+def main():
+    torch.manual_seed(0)
+
+    # 1) Load 4-bit base model + tokenizer.
+    model, tokenizer = load_base_model_and_tokenizer(
+        model_name="unsloth/Qwen2.5-0.5B-Instruct-bnb-4bit",
+        max_seq_length=256,
+    )
+    total_params = count_total_parameters(model)
+    quantized = is_model_4bit_quantized(model)
+    print(f"[base] total_params={total_params:,} 4bit={quantized}")
+
+    # 2) Make sure tokenizer has a pad token.
+    tokenizer = ensure_pad_token(tokenizer)
+    print(f"[tokenizer] pad_token={tokenizer.pad_token!r}")
+
+    # 3) Attach LoRA adapters to attention projections.
+    target_modules = get_lora_target_modules()
+    print(f"[lora] target_modules={target_modules}")
+    model = attach_lora_adapters(
+        model, r=8, lora_alpha=16, target_modules=target_modules
+    )
+    trainable = count_trainable_parameters(model)
+    frac = trainable_fraction(trainable, total_params)
+    print(f"[lora] trainable={trainable:,} fraction={frac:.6f}")
+
+    # 4) Build a tiny in-code instruction dataset.
+    examples = build_instruction_examples()
+    print(f"[data] num_examples={len(examples)}")
+    first_text = format_instruction_example(examples[0])
+    print(f"[data] formatted[0]={first_text!r}")
+    texts = format_all_examples(examples)
+    dataset = build_text_dataset(texts)
+    print(f"[data] dataset_columns={dataset.column_names} size={len(dataset)}")
+
+    # 5) Peek at tokenization of one example.
+    ids = tokenize_text(tokenizer, texts[0])
+    print(f"[data] tokens[0]={count_tokens(ids)}")
+
+    # 6) Featherweight SFT: 5 steps, batch size 1.
+    training_args = build_training_arguments(
+        output_dir="./sft_out", max_steps=5, learning_rate=2e-4
+    )
+    trainer = build_sft_trainer(
+        model, tokenizer, dataset, training_args, max_seq_length=256
+    )
+    final_loss = run_sft_training(trainer)
+    print(f"[train] final_loss={final_loss:.4f}")
+
+    # 7) Switch to fast inference and generate a reply.
+    switch_to_inference_mode(model)
+    prompt = build_chat_prompt(tokenizer, "Say hello in one short sentence.")
+    reply = generate_reply(model, tokenizer, prompt, max_new_tokens=32)
+    print(f"[gen] reply={reply!r}")
+
+    passed = (
+        total_params > 0
+        and trainable > 0
+        and trainable < total_params
+        and 0.0 < frac < 0.1
+        and isinstance(reply, str)
+        and len(reply) > 0
+        and final_loss == final_loss  # finite (not NaN)
+    )
+    print({"passed": bool(passed)})
+    print("PASS" if passed else "FAIL")
+
+
+if __name__ == "__main__":
+    main()
